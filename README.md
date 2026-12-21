@@ -76,9 +76,19 @@ cmake --build build -j6
 ```
 
 Controls: arrows = stick, X = A, C = B, Z = Z, Enter = Start, A/S = L/R, IJKL = C buttons.
-Gamepads work too; set `GAUNTLET_LOG_INPUT=1` to log button changes, and
-`GAUNTLET_INPUT_SCRIPT="2:A,4.5:START"` to press buttons at set times (seconds). It runs natively on Wayland, falling back to X11; set
-`SDL_VIDEODRIVER=x11` to force XWayland.
+Up to four gamepads: the first shares port 1 with the keyboard, the others are ports 2 to 4
+in the order they were connected (`[input] ... on port N` is logged).
+
+For testing several players without four pads:
+- `GAUNTLET_PORTS=4` reports four controllers connected; ports without a pad answer with
+  nothing pressed.
+- `GAUNTLET_KEYBOARD_PORT=2` moves the keyboard to port 2 (1 to 4).
+- `GAUNTLET_INPUT_SCRIPT="2:A,4.5:START@2"` presses buttons at set times (seconds), on the
+  keyboard's port or the port after `@`.
+- `GAUNTLET_LOG_INPUT=1` logs button changes per port.
+
+It runs natively on Wayland, falling back to X11; set `SDL_VIDEODRIVER=x11` to force
+XWayland.
 
 ## Layout
 

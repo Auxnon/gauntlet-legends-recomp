@@ -4,13 +4,19 @@
 //
 // No launcher UI: the ROM path comes from the command line and the game starts
 // immediately. Keyboard: arrows = stick, X = A, C = B, Z = Z, Enter = Start,
-// A/S = L/R, IJKL = C buttons. The first SDL game controller also works.
+// A/S = L/R, IJKL = C buttons. Up to four SDL game controllers: the first shares port 1
+// with the keyboard, the others are ports 2 to 4 in the order they were connected.
+//
+// GAUNTLET_PORTS=<1-4> reports that many controllers connected even without pads (the
+// extra ports answer with nothing pressed), and GAUNTLET_KEYBOARD_PORT=<1-4> moves the
+// keyboard to another port, so one person can drive any player.
 
 #include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -102,11 +108,19 @@ static ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callba
     return ultramodern::renderer::WindowHandle{ window };
 }
 
+// Input, below: game controllers come and go through SDL events.
+static void add_pad(int device_index);
+static void remove_pad(SDL_JoystickID instance);
+
 static void update_gfx(void*) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_QUIT) {
             ultramodern::quit();
+        } else if (event.type == SDL_CONTROLLERDEVICEADDED) {
+            add_pad(event.cdevice.which);
+        } else if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
+            remove_pad(event.cdevice.which);
         }
     }
 }
@@ -130,23 +144,71 @@ enum : uint16_t {
     U_CBUTTONS = 0x0008, D_CBUTTONS = 0x0004, L_CBUTTONS = 0x0002, R_CBUTTONS = 0x0001,
 };
 
-static SDL_GameController* controller = nullptr;
+constexpr int max_ports = 4;
 
-static void poll_input() {
-    if (controller == nullptr) {
-        for (int i = 0; i < SDL_NumJoysticks(); i++) {
-            if (SDL_IsGameController(i)) {
-                controller = SDL_GameControllerOpen(i);
-                break;
-            }
+// Pads by port, opened and closed on the main thread (update_gfx) and read from game threads.
+static std::mutex pads_mutex;
+static SDL_GameController* pads[max_ports] = {};
+
+static int env_port(const char* name, int fallback) {
+    const char* value = getenv(name);
+    if (value == nullptr) {
+        return fallback;
+    }
+    int port = atoi(value);
+    return (port >= 1 && port <= max_ports) ? port - 1 : fallback;
+}
+
+// The zero-based port the keyboard drives, and how many ports report a controller anyway.
+static int keyboard_port() {
+    static const int port = env_port("GAUNTLET_KEYBOARD_PORT", 0);
+    return port;
+}
+
+static int forced_ports() {
+    static const int count = env_port("GAUNTLET_PORTS", 0) + 1;
+    return count;
+}
+
+static void add_pad(int device_index) {
+    SDL_GameController* pad = SDL_GameControllerOpen(device_index);
+    if (pad == nullptr) {
+        return;
+    }
+    std::lock_guard lock{ pads_mutex };
+    for (int port = 0; port < max_ports; port++) {
+        if (pads[port] == pad) {
+            return;
+        }
+    }
+    for (int port = 0; port < max_ports; port++) {
+        if (pads[port] == nullptr) {
+            pads[port] = pad;
+            fprintf(stderr, "[input] %s on port %d\n", SDL_GameControllerName(pad), port + 1);
+            return;
+        }
+    }
+    SDL_GameControllerClose(pad);
+}
+
+static void remove_pad(SDL_JoystickID instance) {
+    std::lock_guard lock{ pads_mutex };
+    for (int port = 0; port < max_ports; port++) {
+        if (pads[port] != nullptr && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[port])) == instance) {
+            fprintf(stderr, "[input] port %d disconnected\n", port + 1);
+            SDL_GameControllerClose(pads[port]);
+            pads[port] = nullptr;
         }
     }
 }
 
-// GAUNTLET_INPUT_SCRIPT="10:A,12.5:START" holds each button for 0.2 s at the given
-// number of seconds after the first input poll, for reproducing bugs unattended.
-static uint16_t scripted_buttons() {
-    struct Press { double time; uint16_t button; };
+static void poll_input() {}
+
+// GAUNTLET_INPUT_SCRIPT="10:A,12.5:START@2" holds each button for 0.2 s at the given
+// number of seconds after the first input poll, on the keyboard's port or the port after
+// '@', for reproducing bugs unattended.
+static uint16_t scripted_buttons(int port) {
+    struct Press { double time; uint16_t button; int port; };
     static const std::vector<Press> presses = [] {
         std::vector<Press> result;
         const char* script = getenv("GAUNTLET_INPUT_SCRIPT");
@@ -165,9 +227,16 @@ static uint16_t scripted_buttons() {
             std::string item = text.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
             size_t colon = item.find(':');
             if (colon != std::string::npos) {
-                for (const auto& [name, button] : names) {
-                    if (item.substr(colon + 1) == name) {
-                        result.push_back({ std::stod(item.substr(0, colon)), button });
+                std::string button = item.substr(colon + 1);
+                int press_port = keyboard_port();
+                size_t at = button.find('@');
+                if (at != std::string::npos) {
+                    press_port = std::clamp(atoi(button.c_str() + at + 1), 1, max_ports) - 1;
+                    button = button.substr(0, at);
+                }
+                for (const auto& [name, bit] : names) {
+                    if (button == name) {
+                        result.push_back({ std::stod(item.substr(0, colon)), bit, press_port });
                     }
                 }
             }
@@ -182,63 +251,80 @@ static uint16_t scripted_buttons() {
     double now = (SDL_GetTicks64() - start) / 1000.0;
     uint16_t pressed = 0;
     for (const Press& press : presses) {
-        if (now >= press.time && now < press.time + 0.2) {
+        if (press.port == port && now >= press.time && now < press.time + 0.2) {
             pressed |= press.button;
         }
     }
     return pressed;
 }
 
+static bool port_connected(int port) {
+    if (port < 0 || port >= max_ports) {
+        return false;
+    }
+    if (port == keyboard_port() || port < forced_ports()) {
+        return true;
+    }
+    std::lock_guard lock{ pads_mutex };
+    return pads[port] != nullptr;
+}
+
 static bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
-    if (controller_num != 0) {
+    if (!port_connected(controller_num)) {
         return false;
     }
 
-    const Uint8* keys = SDL_GetKeyboardState(nullptr);
     uint16_t pressed = 0;
     float stick_x = 0.0f;
     float stick_y = 0.0f;
 
-    struct KeyBinding { SDL_Scancode key; uint16_t button; };
-    static const KeyBinding key_bindings[] = {
-        { SDL_SCANCODE_X, A_BUTTON }, { SDL_SCANCODE_C, B_BUTTON }, { SDL_SCANCODE_Z, Z_TRIG },
-        { SDL_SCANCODE_RETURN, START_BUTTON }, { SDL_SCANCODE_A, L_TRIG }, { SDL_SCANCODE_S, R_TRIG },
-        { SDL_SCANCODE_I, U_CBUTTONS }, { SDL_SCANCODE_K, D_CBUTTONS },
-        { SDL_SCANCODE_J, L_CBUTTONS }, { SDL_SCANCODE_L, R_CBUTTONS },
-    };
-    for (const KeyBinding& binding : key_bindings) {
-        if (keys[binding.key]) {
-            pressed |= binding.button;
-        }
-    }
-    stick_x += keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT];
-    stick_y += keys[SDL_SCANCODE_UP] - keys[SDL_SCANCODE_DOWN];
-
-    if (controller != nullptr) {
-        struct PadBinding { SDL_GameControllerButton pad; uint16_t button; };
-        static const PadBinding pad_bindings[] = {
-            { SDL_CONTROLLER_BUTTON_A, A_BUTTON }, { SDL_CONTROLLER_BUTTON_X, B_BUTTON },
-            { SDL_CONTROLLER_BUTTON_START, START_BUTTON }, { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, Z_TRIG },
-            { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, R_TRIG },
-            { SDL_CONTROLLER_BUTTON_DPAD_UP, U_JPAD }, { SDL_CONTROLLER_BUTTON_DPAD_DOWN, D_JPAD },
-            { SDL_CONTROLLER_BUTTON_DPAD_LEFT, L_JPAD }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, R_JPAD },
+    if (controller_num == keyboard_port()) {
+        const Uint8* keys = SDL_GetKeyboardState(nullptr);
+        struct KeyBinding { SDL_Scancode key; uint16_t button; };
+        static const KeyBinding key_bindings[] = {
+            { SDL_SCANCODE_X, A_BUTTON }, { SDL_SCANCODE_C, B_BUTTON }, { SDL_SCANCODE_Z, Z_TRIG },
+            { SDL_SCANCODE_RETURN, START_BUTTON }, { SDL_SCANCODE_A, L_TRIG }, { SDL_SCANCODE_S, R_TRIG },
+            { SDL_SCANCODE_I, U_CBUTTONS }, { SDL_SCANCODE_K, D_CBUTTONS },
+            { SDL_SCANCODE_J, L_CBUTTONS }, { SDL_SCANCODE_L, R_CBUTTONS },
         };
-        for (const PadBinding& binding : pad_bindings) {
-            if (SDL_GameControllerGetButton(controller, binding.pad)) {
+        for (const KeyBinding& binding : key_bindings) {
+            if (keys[binding.key]) {
                 pressed |= binding.button;
             }
         }
-        stick_x += SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX) / 32768.0f;
-        stick_y -= SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY) / 32768.0f;
+        stick_x += keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT];
+        stick_y += keys[SDL_SCANCODE_UP] - keys[SDL_SCANCODE_DOWN];
     }
 
-    pressed |= scripted_buttons();
+    {
+        std::lock_guard lock{ pads_mutex };
+        SDL_GameController* pad = pads[controller_num];
+        if (pad != nullptr) {
+            struct PadBinding { SDL_GameControllerButton pad; uint16_t button; };
+            static const PadBinding pad_bindings[] = {
+                { SDL_CONTROLLER_BUTTON_A, A_BUTTON }, { SDL_CONTROLLER_BUTTON_X, B_BUTTON },
+                { SDL_CONTROLLER_BUTTON_START, START_BUTTON }, { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, Z_TRIG },
+                { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, R_TRIG },
+                { SDL_CONTROLLER_BUTTON_DPAD_UP, U_JPAD }, { SDL_CONTROLLER_BUTTON_DPAD_DOWN, D_JPAD },
+                { SDL_CONTROLLER_BUTTON_DPAD_LEFT, L_JPAD }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, R_JPAD },
+            };
+            for (const PadBinding& binding : pad_bindings) {
+                if (SDL_GameControllerGetButton(pad, binding.pad)) {
+                    pressed |= binding.button;
+                }
+            }
+            stick_x += SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32768.0f;
+            stick_y -= SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY) / 32768.0f;
+        }
+    }
+
+    pressed |= scripted_buttons(controller_num);
 
     static const bool log_input = getenv("GAUNTLET_LOG_INPUT") != nullptr;
-    static uint16_t last_pressed = 0;
-    if (log_input && pressed != last_pressed) {
-        fprintf(stderr, "[input] buttons 0x%04X\n", pressed);
-        last_pressed = pressed;
+    static uint16_t last_pressed[max_ports] = {};
+    if (log_input && pressed != last_pressed[controller_num]) {
+        fprintf(stderr, "[input] port %d buttons 0x%04X\n", controller_num + 1, pressed);
+        last_pressed[controller_num] = pressed;
     }
 
     *buttons = pressed;
@@ -250,7 +336,7 @@ static bool get_input(int controller_num, uint16_t* buttons, float* x, float* y)
 static void set_rumble(int, bool) {}
 
 static ultramodern::input::connected_device_info_t get_connected_device_info(int controller_num) {
-    if (controller_num == 0) {
+    if (port_connected(controller_num)) {
         return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };
     }
     return { ultramodern::input::Device::None, ultramodern::input::Pak::None };
