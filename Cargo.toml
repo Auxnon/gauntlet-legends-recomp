@@ -22,6 +22,8 @@ default = ["desktop"]
 # The window, picture, sound and gamepads. Without it the game runs unseen, as in tests of the
 # WebAssembly build (tools/wasm-check.sh).
 desktop = ["recomp-runtime/desktop", "dep:recomp-shell"]
+# The same in a browser.
+web = ["recomp-runtime/web"]
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }

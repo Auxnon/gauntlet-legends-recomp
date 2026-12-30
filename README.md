@@ -123,10 +123,26 @@ on purpose, and checks that they end up the same.
 
 ## WebAssembly
 
-The game also runs in WebAssembly, the first step to playing it in a browser. So far it has no
-picture, sound or network there: `tools/wasm-check.sh` runs it in Node, and checks that its memory
-is the same after every frame as on this machine. That needs `node`, and once
-`rustup target add wasm32-wasip1-threads`.
+The game also runs in a browser with WebGPU, so far with a picture but no input, sound or network:
+
+```bash
+rustup target add wasm32-wasip1-threads wasm32-unknown-unknown   # once; also needs node and wasm-pack
+tools/web.sh                                                     # builds it, and says where it is
+```
+
+On Linux, Chrome may need telling to use the graphics card (its own profile, as a running Chrome
+ignores the rest):
+
+```bash
+google-chrome --user-data-dir="$HOME/.cache/gauntlet-chrome" --enable-unsafe-webgpu \
+    --ozone-platform=x11 --enable-features=Vulkan --use-angle=vulkan http://localhost:8064/
+```
+
+The page asks for the ROM, which stays in the browser. `target/web/site` holds the recompiled game,
+so it isn't to be published.
+
+`tools/wasm-check.sh` runs the game in Node, without a picture, and checks that its memory is the
+same after every frame as on this machine.
 
 ## Layout
 

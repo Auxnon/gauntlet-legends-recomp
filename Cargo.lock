@@ -447,7 +447,7 @@ dependencies = [
 [[package]]
 name = "fast3d"
 version = "1.0.0"
-source = "git+https://github.com/Auxnon/fast3d-rs?rev=960dc9e#960dc9e50955aeaa247363d2a14f4e1e5dd02d65"
+source = "git+https://github.com/Auxnon/fast3d-rs?rev=c413d36#c413d36038d0c8080dd7a06c39c8f6add1e4f048"
 dependencies = [
  "bytemuck",
  "log",
@@ -942,7 +942,7 @@ dependencies = [
 [[package]]
 name = "n64-gbi"
 version = "1.0.0"
-source = "git+https://github.com/Auxnon/fast3d-rs?rev=960dc9e#960dc9e50955aeaa247363d2a14f4e1e5dd02d65"
+source = "git+https://github.com/Auxnon/fast3d-rs?rev=c413d36#c413d36038d0c8080dd7a06c39c8f6add1e4f048"
 
 [[package]]
 name = "naga"
@@ -1613,6 +1613,7 @@ dependencies = [
  "pollster",
  "raw-window-handle",
  "recomp-abi",
+ "web-sys",
  "wgpu",
 ]
 
