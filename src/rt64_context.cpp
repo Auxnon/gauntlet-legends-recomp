@@ -14,6 +14,10 @@
 
 #include "rt64_context.h"
 
+#ifdef RECOMP_FAST3D
+#include "fast3d_render_context.hpp"
+#endif
+
 static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
 static bool sample_positions_supported = false;
 static bool high_precision_fb_enabled = false;
@@ -368,5 +372,10 @@ float gauntlet::RT64Context::get_resolution_scale() const {
     }
 }
 std::unique_ptr<ultramodern::renderer::RendererContext> gauntlet::create_render_context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode) {
+#ifdef RECOMP_FAST3D
+    if (recomp_render::fast3d_requested()) {
+        return recomp_render::create_fast3d_context(window_handle);
+    }
+#endif
     return std::make_unique<gauntlet::RT64Context>(rdram, window_handle, developer_mode);
 }

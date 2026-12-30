@@ -18,6 +18,17 @@ add_compile_definitions(HLSL_CPU RT64_SDL_WINDOW_VULKAN)
 
 add_subdirectory(${CMAKE_SOURCE_DIR}/lib/rt64 ${CMAKE_BINARY_DIR}/rt64)
 add_subdirectory(${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime)
+
+# Rust port (github.com/Auxnon/N64Recomp, branch rust-port): replace runtime functions with
+# the Rust versions from rust/recomp-runtime. Needs rust/integration/runtime.patch applied to
+# lib/N64ModernRuntime.
+option(RECOMP_RUST_RUNTIME "Link the Rust runtime crate from the n64recomp checkout" OFF)
+if (RECOMP_RUST_RUNTIME)
+    # src/tlb.cpp defines osUnmapTLBAll.
+    set(RECOMP_RUST_TLB_STUB OFF CACHE BOOL "" FORCE)
+    include(${CMAKE_SOURCE_DIR}/../n64recomp/rust/integration/RecompRustRuntime.cmake)
+    recomp_link_rust_runtime(librecomp)
+endif()
 target_include_directories(rt64 PRIVATE ${CMAKE_BINARY_DIR}/rt64/src)
 # RT64 builds with -Werror; newer clang warns in its vendored ImGui.
 target_compile_options(rt64 PRIVATE -Wno-error)
@@ -77,3 +88,8 @@ target_link_libraries(GauntletRecompiled PRIVATE
     ${CMAKE_DL_LIBS}
     -latomic
 )
+
+# fast3d-rs renderer, selected at runtime with RECOMP_RENDERER=fast3d.
+if (RECOMP_RUST_RUNTIME AND RECOMP_RUST_FAST3D)
+    recomp_add_fast3d_renderer(GauntletRecompiled)
+endif()
