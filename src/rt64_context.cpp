@@ -14,9 +14,7 @@
 
 #include "rt64_context.h"
 
-#ifdef RECOMP_FAST3D
-#include "fast3d_render_context.hpp"
-#endif
+#include "recomp_shell.h"
 
 static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
 static bool sample_positions_supported = false;
@@ -183,19 +181,20 @@ ultramodern::renderer::GraphicsApi map_graphics_api(RT64::UserConfiguration::Gra
     std::exit(EXIT_FAILURE);
 }
 
-gauntlet::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool debug) {
+gauntlet::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::WindowHandle, bool debug) {
     static unsigned char dummy_rom_header[0x40];
 
     // Set up the RT64 application core fields.
     RT64::Application::Core appCore{};
-#if defined(_WIN32)
-    appCore.window = window_handle.window;
-#elif defined(__linux__) || defined(__ANDROID__)
-    appCore.window = window_handle;
-#elif defined(__APPLE__)
-    appCore.window.window = window_handle.window;
-    appCore.window.view = window_handle.view;
-#endif
+    void* display = nullptr;
+    uint64_t window = 0;
+    if (!recomp_shell_x11_window(&display, &window)) {
+        fprintf(stderr, "[RT64] The window isn't an X11 one.\n");
+        setup_result = ultramodern::renderer::SetupResult::GraphicsDeviceNotFound;
+        return;
+    }
+    appCore.window.display = static_cast<Display*>(display);
+    appCore.window.window = static_cast<Window>(window);
 
     appCore.checkInterrupts = dummy_check_interrupts;
 
@@ -263,9 +262,6 @@ gauntlet::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
 
     // Set up the RT64 application.
     uint32_t thread_id = 0;
-#ifdef _WIN32
-    thread_id = window_handle.thread_id;
-#endif
     setup_result = map_setup_result(app->setup(thread_id));
     // Get the API that RT64 chose.
     chosen_api = map_graphics_api(app->chosenGraphicsAPI);
@@ -370,12 +366,4 @@ float gauntlet::RT64Context::get_resolution_scale() const {
         default:
             return 1.0f;
     }
-}
-std::unique_ptr<ultramodern::renderer::RendererContext> gauntlet::create_render_context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode) {
-#ifdef RECOMP_FAST3D
-    if (recomp_render::fast3d_requested()) {
-        return recomp_render::create_fast3d_context(window_handle);
-    }
-#endif
-    return std::make_unique<gauntlet::RT64Context>(rdram, window_handle, developer_mode);
 }

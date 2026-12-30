@@ -4,33 +4,23 @@
 //
 // No launcher UI: the ROM path comes from the command line and the game starts
 // immediately. Keyboard: arrows = stick, X = A, C = B, Z = Z, Enter = Start,
-// A/S = L/R, IJKL = C buttons. Up to four SDL game controllers: the first shares port 1
-// with the keyboard, the others are ports 2 to 4 in the order they were connected. Input
-// only counts while the game's window has the focus, so several copies can share a desk.
+// A/S = L/R, IJKL = C buttons. Up to four gamepads: the first shares port 1 with the
+// keyboard, the others are ports 2 to 4 in the order they were connected. Input only counts
+// while the game's window has the focus, so several copies can share a desk.
 //
 // GAUNTLET_PORTS=<1-4> reports that many controllers connected even without pads (the
 // extra ports answer with nothing pressed), and GAUNTLET_KEYBOARD_PORT=<1-4> moves the
 // keyboard to another port, so one person can drive any player.
 
 #include <algorithm>
-#include <atomic>
+#include <chrono>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <mutex>
+#include <memory>
 #include <string>
 #include <vector>
-
-#define SDL_MAIN_HANDLED
-#include "SDL2/SDL.h"
-#include "SDL2/SDL_syswm.h"
-#undef None
-#undef Status
-#undef LockMask
-#undef ControlMask
-#undef Success
-#undef Always
 
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
@@ -38,7 +28,11 @@
 #include "librecomp/overlays.hpp"
 #include "librecomp/rsp.hpp"
 
+#include "fast3d_render_context.hpp"
+#include "recomp_shell.h"
+#ifdef GAUNTLET_RT64
 #include "rt64_context.h"
+#endif
 #include "../generated/segments.h"
 #include "../RecompiledFuncs/recomp_overlays.inl"
 
@@ -59,10 +53,30 @@ static const std::u8string game_id = u8"gauntlet.n64.us";
 
 // ---- Graphics -----------------------------------------------------------------
 
-static SDL_Window* window = nullptr;
+static const char* const window_title = "Gauntlet Legends: Recompiled";
 
-// Launched from an environment without WAYLAND_DISPLAY (ssh, some IDE terminals), SDL
-// can't find the compositor even though one is running. Use the first wayland-N socket
+// fast3d, or RT64 if this build has it and RECOMP_RENDERER=rt64 is set.
+static bool rt64_requested() {
+#ifdef GAUNTLET_RT64
+    const char* renderer = getenv("RECOMP_RENDERER");
+    return renderer != nullptr && std::string(renderer) == "rt64";
+#else
+    return false;
+#endif
+}
+
+static std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(
+    [[maybe_unused]] uint8_t* rdram, ultramodern::renderer::WindowHandle window, [[maybe_unused]] bool developer_mode) {
+#ifdef GAUNTLET_RT64
+    if (rt64_requested()) {
+        return std::make_unique<gauntlet::RT64Context>(rdram, window, developer_mode);
+    }
+#endif
+    return recomp_render::create_fast3d_context(window);
+}
+
+// Launched from an environment without WAYLAND_DISPLAY (ssh, some IDE terminals), the
+// compositor can't be found even though one is running. Use the first wayland-N socket
 // in XDG_RUNTIME_DIR in that case.
 static void find_wayland_display() {
     const char* runtime_dir = getenv("XDG_RUNTIME_DIR");
@@ -80,58 +94,26 @@ static void find_wayland_display() {
     }
 }
 
-static ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
+static ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::gfx_data_t) {
     find_wayland_display();
-    // Prefer native Wayland and fall back to X11. SDL_VIDEODRIVER overrides this.
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
-    // Keep the pads' state current without the focus; get_input ignores it then. Left to SDL,
-    // a stick held while the window gets the focus would read as centered until it moves.
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
-        std::string msg = std::string("Failed to initialize SDL: ") + SDL_GetError();
-        SDL_version linked;
-        SDL_GetVersion(&linked);
-        msg += "\n  SDL " + std::to_string(linked.major) + "." + std::to_string(linked.minor) + "." + std::to_string(linked.patch) + ", video drivers:";
-        for (int i = 0; i < SDL_GetNumVideoDrivers(); i++) {
-            msg += std::string(" ") + SDL_GetVideoDriver(i);
-        }
-        for (const char* var : { "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DISPLAY", "SDL_VIDEODRIVER" }) {
+    // RT64 only takes X11 windows.
+    RecompShellWindow* window = recomp_shell_open(window_title, "GauntletRecompiled", 1280, 960,
+        rt64_requested() ? RECOMP_SHELL_X11 : RECOMP_SHELL_ANY);
+    if (window == nullptr) {
+        std::string msg = "Failed to open a window.";
+        for (const char* var : { "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DISPLAY", "RECOMP_WINDOW_SYSTEM" }) {
             const char* value = getenv(var);
             msg += std::string("\n  ") + var + "=" + (value ? value : "(unset)");
         }
         exit_error(msg);
     }
-    return {};
+    return window;
 }
-
-static ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::gfx_data_t) {
-    window = SDL_CreateWindow("Gauntlet Legends: Recompiled", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        1280, 960, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
-    if (window == nullptr) {
-        exit_error(std::string("Failed to create window: ") + SDL_GetError());
-    }
-    return ultramodern::renderer::WindowHandle{ window };
-}
-
-// Input, below: game controllers come and go through SDL events.
-static void add_pad(int device_index);
-static void remove_pad(SDL_JoystickID instance);
-
-// Whether the window has the focus: set on the main thread, read from game threads.
-static std::atomic<bool> window_focused{ false };
 
 static void update_gfx(void*) {
-    SDL_Event event;
-    while (SDL_PollEvent(&event)) {
-        if (event.type == SDL_QUIT) {
-            ultramodern::quit();
-        } else if (event.type == SDL_CONTROLLERDEVICEADDED) {
-            add_pad(event.cdevice.which);
-        } else if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
-            remove_pad(event.cdevice.which);
-        }
+    if (!recomp_shell_poll()) {
+        ultramodern::quit();
     }
-    window_focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
 // Start the game only after the VI thread has run with its placeholder video mode.
@@ -155,10 +137,6 @@ enum : uint16_t {
 
 constexpr int max_ports = 4;
 
-// Pads by port, opened and closed on the main thread (update_gfx) and read from game threads.
-static std::mutex pads_mutex;
-static SDL_GameController* pads[max_ports] = {};
-
 static int env_port(const char* name, int fallback) {
     const char* value = getenv(name);
     if (value == nullptr) {
@@ -177,38 +155,6 @@ static int keyboard_port() {
 static int forced_ports() {
     static const int count = env_port("GAUNTLET_PORTS", 0) + 1;
     return count;
-}
-
-static void add_pad(int device_index) {
-    SDL_GameController* pad = SDL_GameControllerOpen(device_index);
-    if (pad == nullptr) {
-        return;
-    }
-    std::lock_guard lock{ pads_mutex };
-    for (int port = 0; port < max_ports; port++) {
-        if (pads[port] == pad) {
-            return;
-        }
-    }
-    for (int port = 0; port < max_ports; port++) {
-        if (pads[port] == nullptr) {
-            pads[port] = pad;
-            fprintf(stderr, "[input] %s on port %d\n", SDL_GameControllerName(pad), port + 1);
-            return;
-        }
-    }
-    SDL_GameControllerClose(pad);
-}
-
-static void remove_pad(SDL_JoystickID instance) {
-    std::lock_guard lock{ pads_mutex };
-    for (int port = 0; port < max_ports; port++) {
-        if (pads[port] != nullptr && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[port])) == instance) {
-            fprintf(stderr, "[input] port %d disconnected\n", port + 1);
-            SDL_GameControllerClose(pads[port]);
-            pads[port] = nullptr;
-        }
-    }
 }
 
 static void poll_input() {}
@@ -256,8 +202,9 @@ static uint16_t scripted_buttons(int port) {
     if (presses.empty()) {
         return 0;
     }
-    static const Uint64 start = SDL_GetTicks64();
-    double now = (SDL_GetTicks64() - start) / 1000.0;
+    using clock = std::chrono::steady_clock;
+    static const clock::time_point start = clock::now();
+    double now = std::chrono::duration<double>(clock::now() - start).count();
     uint16_t pressed = 0;
     for (const Press& press : presses) {
         if (press.port == port && now >= press.time && now < press.time + 0.2) {
@@ -274,8 +221,7 @@ static bool port_connected(int port) {
     if (port == keyboard_port() || port < forced_ports()) {
         return true;
     }
-    std::lock_guard lock{ pads_mutex };
-    return pads[port] != nullptr;
+    return recomp_shell_pad(port, nullptr);
 }
 
 static bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
@@ -286,46 +232,42 @@ static bool get_input(int controller_num, uint16_t* buttons, float* x, float* y)
     uint16_t pressed = 0;
     float stick_x = 0.0f;
     float stick_y = 0.0f;
-    const bool focused = window_focused;
+    const bool focused = recomp_shell_focused();
 
     if (focused && controller_num == keyboard_port()) {
-        const Uint8* keys = SDL_GetKeyboardState(nullptr);
-        struct KeyBinding { SDL_Scancode key; uint16_t button; };
+        struct KeyBinding { uint8_t key; uint16_t button; };
         static const KeyBinding key_bindings[] = {
-            { SDL_SCANCODE_X, A_BUTTON }, { SDL_SCANCODE_C, B_BUTTON }, { SDL_SCANCODE_Z, Z_TRIG },
-            { SDL_SCANCODE_RETURN, START_BUTTON }, { SDL_SCANCODE_A, L_TRIG }, { SDL_SCANCODE_S, R_TRIG },
-            { SDL_SCANCODE_I, U_CBUTTONS }, { SDL_SCANCODE_K, D_CBUTTONS },
-            { SDL_SCANCODE_J, L_CBUTTONS }, { SDL_SCANCODE_L, R_CBUTTONS },
+            { RECOMP_SHELL_KEY_X, A_BUTTON }, { RECOMP_SHELL_KEY_C, B_BUTTON }, { RECOMP_SHELL_KEY_Z, Z_TRIG },
+            { RECOMP_SHELL_KEY_ENTER, START_BUTTON }, { RECOMP_SHELL_KEY_A, L_TRIG }, { RECOMP_SHELL_KEY_S, R_TRIG },
+            { RECOMP_SHELL_KEY_I, U_CBUTTONS }, { RECOMP_SHELL_KEY_K, D_CBUTTONS },
+            { RECOMP_SHELL_KEY_J, L_CBUTTONS }, { RECOMP_SHELL_KEY_L, R_CBUTTONS },
         };
         for (const KeyBinding& binding : key_bindings) {
-            if (keys[binding.key]) {
+            if (recomp_shell_key(binding.key)) {
                 pressed |= binding.button;
             }
         }
-        stick_x += keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT];
-        stick_y += keys[SDL_SCANCODE_UP] - keys[SDL_SCANCODE_DOWN];
+        stick_x += recomp_shell_key(RECOMP_SHELL_KEY_RIGHT) - recomp_shell_key(RECOMP_SHELL_KEY_LEFT);
+        stick_y += recomp_shell_key(RECOMP_SHELL_KEY_UP) - recomp_shell_key(RECOMP_SHELL_KEY_DOWN);
     }
 
-    if (focused) {
-        std::lock_guard lock{ pads_mutex };
-        SDL_GameController* pad = pads[controller_num];
-        if (pad != nullptr) {
-            struct PadBinding { SDL_GameControllerButton pad; uint16_t button; };
-            static const PadBinding pad_bindings[] = {
-                { SDL_CONTROLLER_BUTTON_A, A_BUTTON }, { SDL_CONTROLLER_BUTTON_X, B_BUTTON },
-                { SDL_CONTROLLER_BUTTON_START, START_BUTTON }, { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, Z_TRIG },
-                { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, R_TRIG },
-                { SDL_CONTROLLER_BUTTON_DPAD_UP, U_JPAD }, { SDL_CONTROLLER_BUTTON_DPAD_DOWN, D_JPAD },
-                { SDL_CONTROLLER_BUTTON_DPAD_LEFT, L_JPAD }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, R_JPAD },
-            };
-            for (const PadBinding& binding : pad_bindings) {
-                if (SDL_GameControllerGetButton(pad, binding.pad)) {
-                    pressed |= binding.button;
-                }
+    RecompShellPad pad;
+    if (focused && recomp_shell_pad(controller_num, &pad)) {
+        struct PadBinding { uint32_t pad; uint16_t button; };
+        static const PadBinding pad_bindings[] = {
+            { RECOMP_SHELL_PAD_SOUTH, A_BUTTON }, { RECOMP_SHELL_PAD_WEST, B_BUTTON },
+            { RECOMP_SHELL_PAD_START, START_BUTTON }, { RECOMP_SHELL_PAD_L1, Z_TRIG },
+            { RECOMP_SHELL_PAD_R1, R_TRIG },
+            { RECOMP_SHELL_PAD_UP, U_JPAD }, { RECOMP_SHELL_PAD_DOWN, D_JPAD },
+            { RECOMP_SHELL_PAD_LEFT, L_JPAD }, { RECOMP_SHELL_PAD_RIGHT, R_JPAD },
+        };
+        for (const PadBinding& binding : pad_bindings) {
+            if (pad.buttons & binding.pad) {
+                pressed |= binding.button;
             }
-            stick_x += SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32768.0f;
-            stick_y -= SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY) / 32768.0f;
         }
+        stick_x += pad.left_x;
+        stick_y += pad.left_y;
     }
 
     pressed |= scripted_buttons(controller_num);
@@ -354,44 +296,14 @@ static ultramodern::input::connected_device_info_t get_connected_device_info(int
 
 // ---- Audio ----------------------------------------------------------------------
 
-static SDL_AudioDeviceID audio_device = 0;
-static uint32_t sample_rate = 44100;
-
-static void open_audio(uint32_t frequency) {
-    if (audio_device != 0) {
-        SDL_CloseAudioDevice(audio_device);
-    }
-    SDL_AudioSpec spec{};
-    spec.freq = (int)frequency;
-    spec.format = AUDIO_S16SYS;
-    spec.channels = 2;
-    spec.samples = 0x100;
-    audio_device = SDL_OpenAudioDevice(nullptr, false, &spec, nullptr, 0);
-    if (audio_device != 0) {
-        SDL_PauseAudioDevice(audio_device, 0);
-    }
-    sample_rate = frequency;
-}
-
 static void queue_samples(int16_t* audio_data, size_t sample_count) {
-    if (audio_device == 0) {
-        return;
-    }
     // The game's buffer is word-swapped by the runtime's endianness handling.
     std::vector<int16_t> swapped(sample_count);
     for (size_t i = 0; i + 1 < sample_count; i += 2) {
         swapped[i] = audio_data[i + 1];
         swapped[i + 1] = audio_data[i];
     }
-    SDL_QueueAudio(audio_device, swapped.data(), (Uint32)(swapped.size() * sizeof(int16_t)));
-}
-
-static size_t get_frames_remaining() {
-    return audio_device == 0 ? 0 : SDL_GetQueuedAudioSize(audio_device) / (2 * sizeof(int16_t));
-}
-
-static void set_frequency(uint32_t frequency) {
-    open_audio(frequency);
+    recomp_shell_audio_queue(swapped.data(), swapped.size());
 }
 
 // ---- RSP --------------------------------------------------------------------------
@@ -442,8 +354,30 @@ static void register_overlays() {
 }
 
 static void message_box(const char* message) {
-    fprintf(stderr, "%s\n", message);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Gauntlet Legends: Recompiled", message, window);
+    recomp_shell_error(window_title, message);
+}
+
+// Where the ROM is stored and saves go. Created if it isn't there.
+static std::filesystem::path data_folder() {
+    const char* data_home = getenv("XDG_DATA_HOME");
+    const char* home = getenv("HOME");
+    std::filesystem::path folder;
+    if (data_home != nullptr && data_home[0] == '/') {
+        folder = data_home;
+    }
+    else if (home != nullptr) {
+        folder = std::filesystem::path(home) / ".local/share";
+    }
+    else {
+        exit_error("Neither XDG_DATA_HOME nor HOME is set.");
+    }
+    folder /= "gauntlet-recomp/GauntletLegendsRecompiled";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    if (ec) {
+        exit_error("Can't create " + folder.string() + ": " + ec.message());
+    }
+    return folder;
 }
 
 static const char* const usage =
@@ -522,16 +456,12 @@ static std::string parse_arguments(int argc, char** argv) {
         exit_error("--delay takes a number of frames from 0 to 30.");
     }
     if (!host.empty() || !join.empty()) {
-#ifdef RECOMP_FAST3D
         setenv(host.empty() ? "RECOMP_NET_JOIN" : "RECOMP_NET_HOST", (host.empty() ? join : host).c_str(), 1);
         if (!delay.empty()) {
             setenv("RECOMP_NET_DELAY", delay.c_str(), 1);
         }
         // The renderer that leaves game memory alone, so every machine's stays the same.
         setenv("RECOMP_RENDERER", "fast3d", 1);
-#else
-        exit_error("This build has no online play. It needs the CMake options RECOMP_RUST_RUNTIME and RECOMP_RUST_FAST3D.");
-#endif
     }
     return rom;
 }
@@ -542,11 +472,8 @@ int main(int argc, char** argv) {
     recomp::Version version{};
     recomp::Version::from_string("0.1.0", version);
 
-    SDL_InitSubSystem(SDL_INIT_AUDIO);
-    open_audio(sample_rate);
-
-    std::filesystem::path config_path = std::filesystem::path(SDL_GetPrefPath("gauntlet-recomp", "GauntletLegendsRecompiled"));
-    recomp::register_config_path(config_path);
+    recomp_shell_audio_open();
+    recomp::register_config_path(data_folder());
 
     recomp::register_game({
         .rom_hash = 0x88845DB2CBC34EE7ULL,
@@ -571,11 +498,11 @@ int main(int argc, char** argv) {
         version,
         {},
         recomp::rsp::callbacks_t{ .get_rsp_microcode = get_rsp_microcode },
-        ultramodern::renderer::callbacks_t{ .create_render_context = gauntlet::create_render_context },
+        ultramodern::renderer::callbacks_t{ .create_render_context = create_render_context },
         ultramodern::audio_callbacks_t{
             .queue_samples = queue_samples,
-            .get_frames_remaining = get_frames_remaining,
-            .set_frequency = set_frequency,
+            .get_frames_remaining = recomp_shell_audio_queued_frames,
+            .set_frequency = recomp_shell_audio_set_rate,
         },
         ultramodern::input::callbacks_t{
             .poll_input = poll_input,
@@ -584,7 +511,6 @@ int main(int argc, char** argv) {
             .get_connected_device_info = get_connected_device_info,
         },
         ultramodern::gfx_callbacks_t{
-            .create_gfx = create_gfx,
             .create_window = create_window,
             .update_gfx = update_gfx,
         },

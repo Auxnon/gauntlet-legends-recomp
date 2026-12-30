@@ -2,24 +2,24 @@
 
 An experimental static recompilation of Gauntlet Legends (N64, US) to native PC code,
 built on [N64Recomp](https://github.com/N64Recomp/N64Recomp),
-[N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) and
-[RT64](https://github.com/rt64/rt64). It uses the
+[N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime), a
+[Rust port](https://github.com/Auxnon/N64Recomp/tree/rust-port) of much of that runtime, and
+[fast3d-rs](https://github.com/Auxnon/fast3d-rs/tree/recomp-mm) for the graphics. It uses the
 [gauntlet-legends decomp](https://github.com/Drahsid/gauntlet-legends) for symbols and
 segment layout.
 
 **Status:** the first level can be played, by up to four players, also online. There is no
 audio (its microcode isn't recompiled yet) and no controller pak, so progress can't be saved.
-It currently runs only on Linux (the TLB emulation uses `memfd` + `mmap`), and RT64 crashes
-in places: use the fast3d renderer (below).
+It currently runs only on Linux (the TLB emulation uses `memfd` + `mmap`).
 
 No ROM data is in this repo. You need your own US ROM
 (sha1 `0489dcce749c6a5102681d288ed0616a4b94e99d`).
 
 ## Building (Linux)
 
-Dependencies (Fedora names): `clang lld llvm ninja-build cmake gtk3-devel freetype-devel
-vulkan-headers vulkan-loader-devel sdl2-compat-devel binutils-mips64-linux-gnu`, plus
-[uv](https://docs.astral.sh/uv/).
+Dependencies (Fedora names): `clang lld llvm ninja-build cmake vulkan-loader alsa-lib-devel
+systemd-devel binutils-mips64-linux-gnu`, plus [uv](https://docs.astral.sh/uv/) and
+[Rust](https://rustup.rs).
 
 ### 1. Build the decomp next to this repo
 
@@ -70,10 +70,23 @@ from the ROM and gitignored.
 
 ### 4. Build and run
 
+The Rust parts come from the
+[n64recomp fork](https://github.com/Auxnon/N64Recomp/tree/rust-port), checked out next to this
+repo as `n64recomp`:
+
 ```sh
-CC=clang CXX=clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build -j6
-./build/GauntletRecompiled ../gauntlet-legends/files/baserom.z64
+git clone --recursive -b rust-port https://github.com/Auxnon/N64Recomp ../n64recomp
+git -C lib/N64ModernRuntime apply ../../../n64recomp/rust/integration/runtime.patch
+CC=clang CXX=clang++ cmake -S . -B build-fast3d -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-fast3d -j6
+./build-fast3d/GauntletRecompiled ../gauntlet-legends/files/baserom.z64
+```
+
+After updating `n64recomp`, undo the old patch and apply the new one:
+
+```sh
+git -C lib/N64ModernRuntime checkout -- librecomp ultramodern
+git -C lib/N64ModernRuntime apply ../../../n64recomp/rust/integration/runtime.patch
 ```
 
 Controls: arrows = stick, X = A, C = B, Z = Z, Enter = Start, A/S = L/R, IJKL = C buttons.
@@ -90,25 +103,15 @@ For testing several players without four pads:
   keyboard's port or the port after `@`.
 - `GAUNTLET_LOG_INPUT=1` logs button changes per port.
 
-It runs natively on Wayland, falling back to X11; set `SDL_VIDEODRIVER=x11` to force
+It runs natively on Wayland, and on X11 without it; set `RECOMP_WINDOW_SYSTEM=x11` to force
 XWayland.
 
+`-DGAUNTLET_RT64=ON` also builds the [RT64](https://github.com/rt64/rt64) renderer, to compare
+pictures with: `RECOMP_RENDERER=rt64` picks it. It crashes in places, can't play online, and
+needs more packages: `gtk3-devel freetype-devel vulkan-headers vulkan-loader-devel
+sdl2-compat-devel libX11-devel libXrandr-devel`.
+
 ## Playing online
-
-This needs the Rust runtime and the fast3d renderer, from the
-[n64recomp fork](https://github.com/Auxnon/N64Recomp/tree/rust-port) checked out next to this
-repo as `n64recomp`, and a Rust toolchain:
-
-```sh
-git clone --recursive -b rust-port https://github.com/Auxnon/N64Recomp ../n64recomp
-git -C lib/N64ModernRuntime apply ../../../n64recomp/rust/integration/runtime.patch
-CC=clang CXX=clang++ cmake -S . -B build-fast3d -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DRECOMP_RUST_RUNTIME=ON -DRECOMP_RUST_FAST3D=ON
-cmake --build build-fast3d -j6
-```
-
-If the patch was applied before, undo the old one first:
-`git -C lib/N64ModernRuntime checkout -- librecomp ultramodern`.
 
 One player hosts, and up to three join, at any time:
 
@@ -141,5 +144,5 @@ on purpose, and checks that they end up the same.
 
 ## License
 
-GPL-3.0. `src/rt64_context.cpp` is adapted from
+GPL-3.0. `src/rt64_context.cpp` (only built with `GAUNTLET_RT64`) is adapted from
 [Zelda64Recomp](https://github.com/Zelda64Recomp/Zelda64Recomp), which is GPL-3.0.
