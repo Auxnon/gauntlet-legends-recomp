@@ -7,9 +7,10 @@ built on [N64Recomp](https://github.com/N64Recomp/N64Recomp),
 [gauntlet-legends decomp](https://github.com/Drahsid/gauntlet-legends) for symbols and
 segment layout.
 
-**Status:** boots, creates the game threads and sends display lists to RT64. Audio is
-skipped (the audio microcode isn't recompiled yet), level overlays are untested, and it
-currently runs only on Linux (the TLB emulation uses `memfd` + `mmap`).
+**Status:** the first level can be played, by up to four players, also online. There is no
+audio (its microcode isn't recompiled yet) and no controller pak, so progress can't be saved.
+It currently runs only on Linux (the TLB emulation uses `memfd` + `mmap`), and RT64 crashes
+in places: use the fast3d renderer (below).
 
 No ROM data is in this repo. You need your own US ROM
 (sha1 `0489dcce749c6a5102681d288ed0616a4b94e99d`).
@@ -89,6 +90,42 @@ For testing several players without four pads:
 
 It runs natively on Wayland, falling back to X11; set `SDL_VIDEODRIVER=x11` to force
 XWayland.
+
+## Playing online
+
+This needs the Rust runtime and the fast3d renderer, from the
+[n64recomp fork](https://github.com/Auxnon/N64Recomp/tree/rust-port) checked out next to this
+repo as `n64recomp`, and a Rust toolchain:
+
+```sh
+git clone --recursive -b rust-port https://github.com/Auxnon/N64Recomp ../n64recomp
+git -C lib/N64ModernRuntime apply ../../../n64recomp/rust/integration/runtime.patch
+CC=clang CXX=clang++ cmake -S . -B build-fast3d -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DRECOMP_RUST_RUNTIME=ON -DRECOMP_RUST_FAST3D=ON
+cmake --build build-fast3d -j6
+```
+
+If the patch was applied before, undo the old one first:
+`git -C lib/N64ModernRuntime checkout -- librecomp ultramodern`.
+
+One player hosts, and up to three join, at any time:
+
+```sh
+./build-fast3d/GauntletRecompiled --host ../gauntlet-legends/files/baserom.z64
+./build-fast3d/GauntletRecompiled --join 192.168.1.20 ../gauntlet-legends/files/baserom.z64
+```
+
+- Everyone plays with their own first controller or keyboard, and presses A on the character
+  screen to get a hero. Everyone needs the same ROM and the same version of both repos.
+- The host's **UDP port 6464** must be reachable: that is so on a home network or a VPN such as
+  Tailscale (check the host's firewall); over the internet, forward it on the host's router.
+  `--host=<port>` picks another, and then it's `--join <address>:<port>`.
+- The game picks an input delay that fits the connection. `--delay <frames>` sets it.
+- Lines starting with `[net]` say who joined and left, and how the connection is.
+- If the host quits, the others play on alone.
+
+`tools/online-check.sh` plays two copies against each other on one machine, makes one go wrong
+on purpose, and checks that they end up the same.
 
 ## Layout
 
