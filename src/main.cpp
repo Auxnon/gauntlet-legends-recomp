@@ -5,13 +5,15 @@
 // No launcher UI: the ROM path comes from the command line and the game starts
 // immediately. Keyboard: arrows = stick, X = A, C = B, Z = Z, Enter = Start,
 // A/S = L/R, IJKL = C buttons. Up to four SDL game controllers: the first shares port 1
-// with the keyboard, the others are ports 2 to 4 in the order they were connected.
+// with the keyboard, the others are ports 2 to 4 in the order they were connected. Input
+// only counts while the game's window has the focus, so several copies can share a desk.
 //
 // GAUNTLET_PORTS=<1-4> reports that many controllers connected even without pads (the
 // extra ports answer with nothing pressed), and GAUNTLET_KEYBOARD_PORT=<1-4> moves the
 // keyboard to another port, so one person can drive any player.
 
 #include <algorithm>
+#include <atomic>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -82,6 +84,9 @@ static ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
     find_wayland_display();
     // Prefer native Wayland and fall back to X11. SDL_VIDEODRIVER overrides this.
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
+    // Keep the pads' state current without the focus; get_input ignores it then. Left to SDL,
+    // a stick held while the window gets the focus would read as centered until it moves.
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::string msg = std::string("Failed to initialize SDL: ") + SDL_GetError();
         SDL_version linked;
@@ -112,6 +117,9 @@ static ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callba
 static void add_pad(int device_index);
 static void remove_pad(SDL_JoystickID instance);
 
+// Whether the window has the focus: set on the main thread, read from game threads.
+static std::atomic<bool> window_focused{ false };
+
 static void update_gfx(void*) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -123,6 +131,7 @@ static void update_gfx(void*) {
             remove_pad(event.cdevice.which);
         }
     }
+    window_focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
 // Start the game only after the VI thread has run with its placeholder video mode.
@@ -277,8 +286,9 @@ static bool get_input(int controller_num, uint16_t* buttons, float* x, float* y)
     uint16_t pressed = 0;
     float stick_x = 0.0f;
     float stick_y = 0.0f;
+    const bool focused = window_focused;
 
-    if (controller_num == keyboard_port()) {
+    if (focused && controller_num == keyboard_port()) {
         const Uint8* keys = SDL_GetKeyboardState(nullptr);
         struct KeyBinding { SDL_Scancode key; uint16_t button; };
         static const KeyBinding key_bindings[] = {
@@ -296,7 +306,7 @@ static bool get_input(int controller_num, uint16_t* buttons, float* x, float* y)
         stick_y += keys[SDL_SCANCODE_UP] - keys[SDL_SCANCODE_DOWN];
     }
 
-    {
+    if (focused) {
         std::lock_guard lock{ pads_mutex };
         SDL_GameController* pad = pads[controller_num];
         if (pad != nullptr) {

@@ -78,7 +78,9 @@ cmake --build build -j6
 
 Controls: arrows = stick, X = A, C = B, Z = Z, Enter = Start, A/S = L/R, IJKL = C buttons.
 Up to four gamepads: the first shares port 1 with the keyboard, the others are ports 2 to 4
-in the order they were connected (`[input] ... on port N` is logged).
+in the order they were connected (`[input] ... on port N` is logged). Keyboard and gamepads
+only count while the game's window has the focus, so with two copies on one machine the same
+gamepad plays whichever is focused.
 
 For testing several players without four pads:
 - `GAUNTLET_PORTS=4` reports four controllers connected; ports without a pad answer with
