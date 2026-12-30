@@ -141,8 +141,9 @@ google-chrome --user-data-dir="$HOME/.cache/gauntlet-chrome" --enable-unsafe-web
 The page asks for the ROM, which stays in the browser. The controls are the same as on the desktop;
 a browser only sees a gamepad once a button on it is pressed.
 
-One player can host a game there and others join with the code it shows, at any time. So far that
-is for browsers on this machine: from another, they want the page over HTTPS.
+One player can host a game there and others join with the code it shows, at any time. From other
+machines browsers want the page over HTTPS: `tools/web.sh pack` makes an archive for a server, and
+`deploy/AGENT.md` says how to run it behind one, with an access code.
 
 `target/web/site` holds the recompiled game, so it isn't to be published.
 
