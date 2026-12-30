@@ -123,7 +123,7 @@ on purpose, and checks that they end up the same.
 
 ## WebAssembly
 
-The game also runs in a browser with WebGPU, so far without sound, saves or network:
+The game also runs in a browser with WebGPU, so far without sound or saves:
 
 ```bash
 rustup target add wasm32-wasip1-threads wasm32-unknown-unknown   # once; also needs node and wasm-pack
@@ -139,8 +139,12 @@ google-chrome --user-data-dir="$HOME/.cache/gauntlet-chrome" --enable-unsafe-web
 ```
 
 The page asks for the ROM, which stays in the browser. The controls are the same as on the desktop;
-a browser only sees a gamepad once a button on it is pressed. `target/web/site` holds the recompiled game,
-so it isn't to be published.
+a browser only sees a gamepad once a button on it is pressed.
+
+One player can host a game there and others join with the code it shows, at any time. So far that
+is for browsers on this machine: from another, they want the page over HTTPS.
+
+`target/web/site` holds the recompiled game, so it isn't to be published.
 
 `tools/wasm-check.sh` runs the game in Node, without a picture, and checks that its memory is the
 same after every frame as on this machine.
