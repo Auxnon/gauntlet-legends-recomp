@@ -23,7 +23,7 @@ default = ["desktop"]
 # WebAssembly build (tools/wasm-check.sh).
 desktop = ["recomp-runtime/desktop", "dep:recomp-shell"]
 # The same in a browser.
-web = ["recomp-runtime/web"]
+web = ["recomp-runtime/web", "dep:recomp-shell"]
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }

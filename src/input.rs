@@ -20,7 +20,7 @@ use crate::devices;
 const PORTS: usize = 4;
 
 /// libultra's controller buttons.
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "desktop", feature = "web")), allow(dead_code))]
 pub mod button {
     pub const A: u16 = 0x8000;
     pub const B: u16 = 0x4000;
@@ -135,7 +135,7 @@ pub fn init() -> Result<(), String> {
 }
 
 /// Both at once.
-#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "desktop", feature = "web")), allow(dead_code))]
 pub fn together(a: Controller, b: Controller) -> Controller {
     Controller {
         buttons: a.buttons | b.buttons,

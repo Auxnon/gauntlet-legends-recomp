@@ -11,7 +11,7 @@
 #![deny(unsafe_code)]
 
 mod boot;
-#[cfg_attr(not(feature = "desktop"), path = "no_devices.rs")]
+#[cfg_attr(not(any(feature = "desktop", feature = "web")), path = "no_devices.rs")]
 mod devices;
 mod functions;
 mod input;
