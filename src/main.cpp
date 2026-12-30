@@ -436,10 +436,98 @@ static void message_box(const char* message) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Gauntlet Legends: Recompiled", message, window);
 }
 
-int main(int argc, char** argv) {
-    if (argc < 2) {
-        exit_error("Usage: GauntletRecompiled <path to Gauntlet Legends (US) .z64>");
+static const char* const usage =
+    "Usage: GauntletRecompiled [options] <path to Gauntlet Legends (US) .z64>\n"
+    "\n"
+    "Online play, for up to four players with the same ROM and the same version of this program:\n"
+    "  --host[=<port>]     host a game on this UDP port (6464 if not given)\n"
+    "  --join <address>    join the game at this address (or <address>:<port>), at any time\n"
+    "  --delay <frames>    fixed input delay, instead of one that fits the connection\n"
+    "\n"
+    "Each player uses their own first controller or the keyboard.";
+
+// Reads the command line, and returns the ROM's path. The runtime's lockstep mode takes its
+// settings from environment variables, so that is where the options go.
+static std::string parse_arguments(int argc, char** argv) {
+    std::string rom;
+    std::string host;
+    std::string join;
+    std::string delay;
+    for (int i = 1; i < argc; i++) {
+        std::string arg = argv[i];
+        std::string value;
+        size_t equals = arg.find('=');
+        bool has_value = arg.starts_with("--") && equals != std::string::npos;
+        if (has_value) {
+            value = arg.substr(equals + 1);
+            arg.resize(equals);
+        }
+        auto need_value = [&] {
+            if (!has_value && i + 1 < argc) {
+                value = argv[++i];
+            }
+            if (value.empty()) {
+                exit_error(arg + " needs a value.\n\n" + usage);
+            }
+            return value;
+        };
+        if (arg == "--help" || arg == "-h") {
+            puts(usage);
+            exit(EXIT_SUCCESS);
+        }
+        else if (arg == "--host") {
+            host = has_value ? need_value() : "6464";
+        }
+        else if (arg == "--join") {
+            join = need_value();
+        }
+        else if (arg == "--delay") {
+            delay = need_value();
+        }
+        else if (arg.starts_with("-")) {
+            exit_error("Unknown option " + arg + ".\n\n" + usage);
+        }
+        else if (!rom.empty()) {
+            exit_error("More than one ROM given: " + rom + " and " + arg + ".\n\n" + usage);
+        }
+        else {
+            rom = arg;
+        }
     }
+    if (rom.empty()) {
+        exit_error(usage);
+    }
+
+    auto is_number = [](const std::string& text, int least, int most) {
+        return text.size() <= 5 && text.find_first_not_of("0123456789") == std::string::npos
+            && std::stoi(text) >= least && std::stoi(text) <= most;
+    };
+    if (!host.empty() && !join.empty()) {
+        exit_error("Choose one of --host and --join.");
+    }
+    if (!host.empty() && !is_number(host, 2, 65535)) {
+        exit_error("--host: no such port: " + host);
+    }
+    if (!delay.empty() && !is_number(delay, 0, 30)) {
+        exit_error("--delay takes a number of frames from 0 to 30.");
+    }
+    if (!host.empty() || !join.empty()) {
+#ifdef RECOMP_FAST3D
+        setenv(host.empty() ? "RECOMP_NET_JOIN" : "RECOMP_NET_HOST", (host.empty() ? join : host).c_str(), 1);
+        if (!delay.empty()) {
+            setenv("RECOMP_NET_DELAY", delay.c_str(), 1);
+        }
+        // The renderer that leaves game memory alone, so every machine's stays the same.
+        setenv("RECOMP_RENDERER", "fast3d", 1);
+#else
+        exit_error("This build has no online play. It needs the CMake options RECOMP_RUST_RUNTIME and RECOMP_RUST_FAST3D.");
+#endif
+    }
+    return rom;
+}
+
+int main(int argc, char** argv) {
+    std::string rom_path = parse_arguments(argc, argv);
 
     recomp::Version version{};
     recomp::Version::from_string("0.1.0", version);
@@ -464,7 +552,7 @@ int main(int argc, char** argv) {
     register_overlays();
 
     std::u8string selected_game = game_id;
-    recomp::RomValidationError rom_error = recomp::select_rom(argv[1], selected_game);
+    recomp::RomValidationError rom_error = recomp::select_rom(rom_path, selected_game);
     if (rom_error != recomp::RomValidationError::Good) {
         exit_error("ROM rejected (error " + std::to_string((int)rom_error) + "). Expected Gauntlet Legends (US), sha1 0489dcce749c6a5102681d288ed0616a4b94e99d.");
     }

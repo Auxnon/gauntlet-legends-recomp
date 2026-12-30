@@ -30,12 +30,14 @@ RECOMP_FUNC void func_game_E0080CDC_808DC(uint8_t* rdram, recomp_context* ctx) {
 RECOMP_FUNC void func_game_E00A6420_A6020(uint8_t* rdram, recomp_context* ctx) {
 }
 
-// The game reads the current scanline (likely for timing); approximate it by cycling
-// through an NTSC field.
+// The scanline the video would be at by the CPU counter: 525 lines, 60 times a second. Worked
+// out from the clock rather than counted here, so it is the same on every machine in a
+// network game.
+void osGetCount_recomp(uint8_t* rdram, recomp_context* ctx);
+
 void osViGetCurrentLine_recomp(uint8_t* rdram, recomp_context* ctx) {
-    static uint32_t line = 0;
-    line = (line + 2) % 525;
-    ctx->r2 = line;
+    osGetCount_recomp(rdram, ctx);
+    ctx->r2 = (uint32_t)ctx->r2 / (46875000 / 60 / 525) % 525;
 }
 
 // libultra internals reachable only from code the runtime replaces wholesale (the VI

@@ -90,6 +90,10 @@ target_link_libraries(GauntletRecompiled PRIVATE
 )
 
 # fast3d-rs renderer, selected at runtime with RECOMP_RENDERER=fast3d.
+if (RECOMP_RUST_RUNTIME)
+    # src/tlb.cpp saves the TLB for the runtime's lockstep mode.
+    target_compile_definitions(GauntletRecompiled PRIVATE RECOMP_RUST_RUNTIME)
+endif()
 if (RECOMP_RUST_RUNTIME AND RECOMP_RUST_FAST3D)
     recomp_add_fast3d_renderer(GauntletRecompiled)
 endif()

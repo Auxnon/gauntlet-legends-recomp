@@ -83,7 +83,65 @@ namespace {
         }
         entry = {};
     }
+
+    void map_entry(const TlbEntry& entry) {
+        for (int half = 0; half < 2; half++) {
+            if (entry.paddr[half] != UINT32_MAX) {
+                map_range(entry.vaddr + half * entry.page_size, entry.page_size, entry.paddr[half]);
+            }
+        }
+    }
+
+#ifdef RECOMP_RUST_RUNTIME
+    // The TLB in a saved game (network games restore one to get back in step).
+    constexpr size_t entry_words = 5;
+
+    size_t save_tlb(uint64_t* out, size_t capacity) {
+        std::lock_guard lock{ tlb_mutex };
+        size_t length = num_tlb_entries * entry_words;
+        if (length <= capacity) {
+            for (const TlbEntry& entry : tlb_entries) {
+                *out++ = entry.valid;
+                *out++ = entry.vaddr;
+                *out++ = entry.page_size;
+                *out++ = entry.paddr[0];
+                *out++ = entry.paddr[1];
+            }
+        }
+        return length;
+    }
+
+    bool restore_tlb(const uint64_t* words, size_t length) {
+        if (length != num_tlb_entries * entry_words) {
+            return false;
+        }
+        std::array<TlbEntry, num_tlb_entries> saved{};
+        for (TlbEntry& entry : saved) {
+            entry.valid = words[0] != 0;
+            entry.vaddr = (uint32_t)words[1];
+            entry.page_size = (uint32_t)words[2];
+            entry.paddr[0] = (uint32_t)words[3];
+            entry.paddr[1] = (uint32_t)words[4];
+            words += entry_words;
+        }
+        std::lock_guard lock{ tlb_mutex };
+        for (TlbEntry& entry : tlb_entries) {
+            unmap_entry(entry);
+        }
+        for (size_t i = 0; i < num_tlb_entries; i++) {
+            if (saved[i].valid) {
+                map_entry(saved[i]);
+            }
+            tlb_entries[i] = saved[i];
+        }
+        return true;
+    }
+#endif
 }
+
+#ifdef RECOMP_RUST_RUNTIME
+extern "C" void recomp_lockstep_game_state(size_t (*save)(uint64_t*, size_t), bool (*restore)(const uint64_t*, size_t));
+#endif
 
 namespace gauntlet {
     // Swap rdram's anonymous backing for a memfd so physical pages can be aliased.
@@ -103,6 +161,9 @@ namespace gauntlet {
         if (mmap(rdram, recomp::mem_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, physical_memory_fd, 0) == MAP_FAILED) {
             fatal("remapping RDRAM");
         }
+#ifdef RECOMP_RUST_RUNTIME
+        recomp_lockstep_game_state(save_tlb, restore_tlb);
+#endif
     }
 }
 
@@ -140,11 +201,7 @@ extern "C" void osMapTLB_recomp(uint8_t* rdram, recomp_context* ctx) {
     entry.paddr[0] = even_paddr == UINT32_MAX ? UINT32_MAX : (even_paddr & ~0xFFFu);
     entry.paddr[1] = odd_paddr == UINT32_MAX ? UINT32_MAX : (odd_paddr & ~0xFFFu);
 
-    for (int half = 0; half < 2; half++) {
-        if (entry.paddr[half] != UINT32_MAX) {
-            map_range(entry.vaddr + half * page_size, page_size, entry.paddr[half]);
-        }
-    }
+    map_entry(entry);
 }
 
 extern "C" void osUnmapTLB_recomp(uint8_t* rdram, recomp_context* ctx) {
