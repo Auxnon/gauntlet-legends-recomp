@@ -1,0 +1,27 @@
+[package]
+name = "gauntlet-recomp"
+description = "Gauntlet Legends (N64), recompiled"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "GauntletRecompiled"
+path = "src/main.rs"
+
+# From github.com/Auxnon/N64Recomp, branch rust-port, next to this repo.
+[dependencies]
+recomp-abi = { path = "../n64recomp/rust/recomp-abi" }
+recomp-lockstep = { path = "../n64recomp/rust/recomp-lockstep" }
+recomp-runtime = { path = "../n64recomp/rust/recomp-runtime", default-features = false, features = ["host"] }
+recomp-shell = { path = "../n64recomp/rust/recomp-shell" }
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+
+# Its own workspace, not part of one it may be checked out in.
+[workspace]
+
+[profile.release]
+debug = "line-tables-only"

@@ -1,9 +1,9 @@
 # Gauntlet Legends Recompiled (spike)
 
 An experimental static recompilation of Gauntlet Legends (N64, US) to native PC code,
-built on [N64Recomp](https://github.com/N64Recomp/N64Recomp),
-[N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime), a
-[Rust port](https://github.com/Auxnon/N64Recomp/tree/rust-port) of much of that runtime, and
+built on [N64Recomp](https://github.com/N64Recomp/N64Recomp), a
+[Rust port](https://github.com/Auxnon/N64Recomp/tree/rust-port) of its runtime
+([N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime)), and
 [fast3d-rs](https://github.com/Auxnon/fast3d-rs/tree/recomp-mm) for the graphics. It uses the
 [gauntlet-legends decomp](https://github.com/Drahsid/gauntlet-legends) for symbols and
 segment layout.
@@ -17,7 +17,7 @@ No ROM data is in this repo. You need your own US ROM
 
 ## Building (Linux)
 
-Dependencies (Fedora names): `clang lld llvm ninja-build cmake vulkan-loader alsa-lib-devel
+Dependencies (Fedora names): `clang lld llvm cmake vulkan-loader alsa-lib-devel
 systemd-devel binutils-mips64-linux-gnu`, plus [uv](https://docs.astral.sh/uv/) and
 [Rust](https://rustup.rs).
 
@@ -76,18 +76,12 @@ repo as `n64recomp`:
 
 ```sh
 git clone --recursive -b rust-port https://github.com/Auxnon/N64Recomp ../n64recomp
-git -C lib/N64ModernRuntime apply ../../../n64recomp/rust/integration/runtime.patch
-CC=clang CXX=clang++ cmake -S . -B build-fast3d -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build-fast3d -j6
-./build-fast3d/GauntletRecompiled ../gauntlet-legends/files/baserom.z64
+cargo build --release
+target/release/GauntletRecompiled ../gauntlet-legends/files/baserom.z64
 ```
 
-After updating `n64recomp`, undo the old patch and apply the new one:
-
-```sh
-git -C lib/N64ModernRuntime checkout -- librecomp ultramodern
-git -C lib/N64ModernRuntime apply ../../../n64recomp/rust/integration/runtime.patch
-```
+Any byte order of the ROM will do (`.z64`, `.v64` or `.n64`). Saves go into
+`~/.local/share/gauntlet-recomp`.
 
 Controls: arrows = stick, X = A, C = B, Z = Z, Enter = Start, A/S = L/R, IJKL = C buttons.
 Up to four gamepads: the first shares port 1 with the keyboard, the others are ports 2 to 4
@@ -106,18 +100,31 @@ For testing several players without four pads:
 It runs natively on Wayland, and on X11 without it; set `RECOMP_WINDOW_SYSTEM=x11` to force
 XWayland.
 
-`-DGAUNTLET_RT64=ON` also builds the [RT64](https://github.com/rt64/rt64) renderer, to compare
-pictures with: `RECOMP_RENDERER=rt64` picks it. It crashes in places, can't play online, and
-needs more packages: `gtk3-devel freetype-devel vulkan-headers vulkan-loader-devel
-sdl2-compat-devel libX11-devel libXrandr-devel`.
+### The older C++ build
+
+The same game on N64ModernRuntime, whose C++ the Rust now replaces. It is kept to compare with,
+and for its optional [RT64](https://github.com/rt64/rt64) renderer. It also needs `ninja-build`.
+
+```sh
+git -C lib/N64ModernRuntime apply ../../../n64recomp/rust/integration/runtime.patch
+CC=clang CXX=clang++ cmake -S . -B build-fast3d -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-fast3d -j6
+```
+
+After updating `n64recomp`, undo the old patch (`git -C lib/N64ModernRuntime checkout --
+librecomp ultramodern`) and apply the new one.
+
+`-DGAUNTLET_RT64=ON` builds RT64 too, and `RECOMP_RENDERER=rt64` picks it. It crashes in places,
+can't play online, and needs more packages: `gtk3-devel freetype-devel vulkan-headers
+vulkan-loader-devel sdl2-compat-devel libX11-devel libXrandr-devel`.
 
 ## Playing online
 
 One player hosts, and up to three join, at any time:
 
 ```sh
-./build-fast3d/GauntletRecompiled --host ../gauntlet-legends/files/baserom.z64
-./build-fast3d/GauntletRecompiled --join 192.168.1.20 ../gauntlet-legends/files/baserom.z64
+target/release/GauntletRecompiled --host ../gauntlet-legends/files/baserom.z64
+target/release/GauntletRecompiled --join 192.168.1.20 ../gauntlet-legends/files/baserom.z64
 ```
 
 - Everyone plays with their own first controller or keyboard, and presses A on the character
@@ -138,9 +145,14 @@ on purpose, and checks that they end up the same.
   file, with extra function discovery (jal targets, function pointers, branch targets).
 - `gauntlet.us.toml`: N64Recomp config, including instruction patches and the ignored list
   that `tools/find_unrecompilable.sh` maintains.
-- `src/tlb.cpp`: TLB emulation (the game runs at `0xE0xxxxxx`), via aliased mappings of RDRAM.
-- `src/boot.cpp`: native replacement for the boot loader, which drives PI DMA directly.
-- `src/game_funcs.c`: native versions of functions the recompiler can't translate.
+- `build.rs`: compiles `RecompiledFuncs/`, the only C in the program.
+- `src/main.rs`, `src/options.rs`: starting the game, and its command line.
+- `src/input.rs`: keyboard and gamepads.
+- `src/boot.rs`: native replacement for the boot loader, which drives PI DMA directly.
+- `src/functions.rs`: native versions of functions the recompiler can't translate.
+- The rest, such as the TLB emulation (the game runs at `0xE0xxxxxx`), is `recomp-runtime` in
+  `n64recomp`.
+- `CMakeLists.txt`, `src/*.cpp`, `src/game_funcs.c`: the older C++ build.
 
 ## License
 

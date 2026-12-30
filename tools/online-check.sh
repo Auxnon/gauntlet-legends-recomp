@@ -6,13 +6,13 @@
 # tools/online-check.sh <rom> [<build directory> [<the second copy's build directory>]]
 set -u
 rom=${1:?usage: tools/online-check.sh <rom> [<build directory> [<second build directory>]]}
-one=${2:-build-fast3d}; two=${3:-$one}
+one=${2:-target/release}; two=${3:-$one}
 tools=$(dirname "$0"); dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
 port=$((20000 + RANDOM % 20000)); frames=8000
 
 play() { # <name> <build> <port of the script to play> <options...>
     local name=$1 build=$2 player=$3; shift 3
-    # Its own data folder, since both store the ROM.
+    # Its own data folder: the C++ build stores the ROM there.
     mkdir "$dir/$name"
     XDG_DATA_HOME=$dir/$name GAUNTLET_PORTS=4 RECOMP_INPUT_PORT=$player \
         RECOMP_INPUT_SCRIPT=$(cat "$tools/online-check.txt") RECOMP_INPUT_MONKEY=1@4600 \
