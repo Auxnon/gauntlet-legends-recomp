@@ -121,6 +121,13 @@ target/release/GauntletRecompiled --join 192.168.1.20 ../gauntlet-legends/files/
 `tools/online-check.sh` plays two copies against each other on one machine, makes one go wrong
 on purpose, and checks that they end up the same.
 
+## WebAssembly
+
+The game also runs in WebAssembly, the first step to playing it in a browser. So far it has no
+picture, sound or network there: `tools/wasm-check.sh` runs it in Node, and checks that its memory
+is the same after every frame as on this machine. That needs `node`, and once
+`rustup target add wasm32-wasip1-threads`.
+
 ## Layout
 
 - `tools/elf2syms.py`: merges the decomp's ELFs into a synthetic ROM and N64Recomp symbol
@@ -129,7 +136,7 @@ on purpose, and checks that they end up the same.
   that `tools/find_unrecompilable.sh` maintains.
 - `build.rs`: compiles `RecompiledFuncs/`, the only C in the program.
 - `src/main.rs`, `src/options.rs`: starting the game, and its command line.
-- `src/input.rs`: keyboard and gamepads.
+- `src/input.rs`, `src/devices.rs`: the controllers; keyboard and gamepads.
 - `src/boot.rs`: native replacement for the boot loader, which drives PI DMA directly.
 - `src/functions.rs`: native versions of functions the recompiler can't translate.
 - The rest, such as the TLB emulation (the game runs at `0xE0xxxxxx`), is `recomp-runtime` in

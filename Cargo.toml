@@ -15,7 +15,13 @@ path = "src/main.rs"
 recomp-abi = { path = "../n64recomp/rust/recomp-abi" }
 recomp-lockstep = { path = "../n64recomp/rust/recomp-lockstep" }
 recomp-runtime = { path = "../n64recomp/rust/recomp-runtime", default-features = false, features = ["host"] }
-recomp-shell = { path = "../n64recomp/rust/recomp-shell" }
+recomp-shell = { path = "../n64recomp/rust/recomp-shell", optional = true }
+
+[features]
+default = ["desktop"]
+# The window, picture, sound and gamepads. Without it the game runs unseen, as in tests of the
+# WebAssembly build (tools/wasm-check.sh).
+desktop = ["recomp-runtime/desktop", "dep:recomp-shell"]
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }

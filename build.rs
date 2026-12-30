@@ -1,6 +1,7 @@
 //! Compiles the recompiled game (`RecompiledFuncs/`), and turns `generated/segments.h` into
 //! Rust constants. Both come from the player's ROM; the README says how to make them.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -30,6 +31,9 @@ fn main() {
     println!("cargo::rerun-if-changed={RUNTIME}/rust/recomp-runtime/include");
     println!("cargo::rerun-if-changed={RUNTIME}/include/recomp.h");
 
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets it"));
+    fs::write(out.join("calls.h"), declare_calls(&sources)).expect("write the declarations");
+
     let mut build = cc::Build::new();
     // The recompiler's code is written for clang.
     if env::var_os("CC").is_none() {
@@ -41,19 +45,53 @@ fn main() {
         .include(GAME)
         .include(format!("{RUNTIME}/include"))
         .include(format!("{RUNTIME}/rust/recomp-runtime/include"))
-        .std("gnu17")
+        .flag("-include")
+        .flag(out.join("calls.h"))
+        .std("c23")
         .opt_level(2)
         .define("NDEBUG", None)
         .flag("-fno-strict-aliasing")
+        .warnings(false);
+    if env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|family| family.contains("wasm")) {
+        // The few C headers that recomp.h needs, in place of a whole C library.
+        build
+            .include(format!("{RUNTIME}/rust/recomp-runtime/include/wasm"))
+            .flag("-ffreestanding");
+        if env::var_os("AR").is_none() {
+            build.archiver("llvm-ar");
+        }
+    } else {
         // For the game's threads, which end by unwinding.
-        .flag("-fexceptions")
-        .warnings(false)
-        .flag("-Wno-implicit-function-declaration")
-        .compile("recompiled");
+        build.flag("-fexceptions");
+    }
+    build.compile("recompiled");
 
     let segments = fs::read_to_string(SEGMENTS).expect("read the segments");
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets it")).join("segments.rs");
-    fs::write(out, segment_constants(&segments)).expect("write the segments");
+    fs::write(out.join("segments.rs"), segment_constants(&segments)).expect("write the segments");
+}
+
+/// Declares every function the recompiled code calls. Those outside it (the runtime's) it
+/// doesn't declare itself, and C's guess at them is wrong: they return nothing, which
+/// WebAssembly insists on being told.
+fn declare_calls(sources: &[PathBuf]) -> String {
+    const ARGUMENTS: &str = "(rdram, ctx);";
+    let mut names = BTreeSet::new();
+    for source in sources {
+        let code = fs::read_to_string(source).expect("read the recompiled code");
+        for line in code.lines() {
+            let call = line.trim().strip_suffix(ARGUMENTS);
+            let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            if let Some(name) = call.filter(|name| name.chars().all(is_name)) {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    let mut header = "#include \"recomp.h\"\n".to_owned();
+    for name in names {
+        writeln!(header, "void {name}(uint8_t* rdram, recomp_context* ctx);")
+            .expect("write to a string");
+    }
+    header
 }
 
 /// `#define SEGMENT_GAME_ROM 0x01000000u` and the like, as Rust.

@@ -1,11 +1,5 @@
-//! The keyboard and gamepads as N64 controllers.
-//!
-//! Keyboard: arrows = stick, X = A, C = B, Z = Z, Enter = Start, A/S = L/R, IJKL = C buttons. Up
-//! to four gamepads: the first shares port 1 with the keyboard, the others are ports 2 to 4 in
-//! the order they were connected. Input only counts while the game's window has the focus, so
-//! several copies can share a desk.
-//!
-//! For testing:
+//! The N64's controllers: the player's keyboard and gamepads ([`crate::devices`]), and settings
+//! for testing:
 //!
 //! - `GAUNTLET_PORTS=<1-4>` reports that many controllers connected even without gamepads (the
 //!   extra ports answer with nothing pressed).
@@ -20,14 +14,14 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Instant;
 
 use recomp_runtime::host::Controller;
-use recomp_shell::keys::usage;
-use recomp_shell::pads::{self, Pad};
-use recomp_shell::window::{self, KeyCode};
+
+use crate::devices;
 
 const PORTS: usize = 4;
 
 /// libultra's controller buttons.
-mod button {
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub mod button {
     pub const A: u16 = 0x8000;
     pub const B: u16 = 0x4000;
     pub const Z: u16 = 0x2000;
@@ -43,32 +37,6 @@ mod button {
     pub const C_LEFT: u16 = 0x0002;
     pub const C_RIGHT: u16 = 0x0001;
 }
-
-const KEYS: [(KeyCode, u16); 10] = [
-    (KeyCode::KeyX, button::A),
-    (KeyCode::KeyC, button::B),
-    (KeyCode::KeyZ, button::Z),
-    (KeyCode::Enter, button::START),
-    (KeyCode::KeyA, button::L),
-    (KeyCode::KeyS, button::R),
-    (KeyCode::KeyI, button::C_UP),
-    (KeyCode::KeyK, button::C_DOWN),
-    (KeyCode::KeyJ, button::C_LEFT),
-    (KeyCode::KeyL, button::C_RIGHT),
-];
-
-/// By the bits of [`Pad::buttons`].
-const PAD_BUTTONS: [(u32, u16); 9] = [
-    (pads::SOUTH, button::A),
-    (pads::WEST, button::B),
-    (pads::START, button::START),
-    (pads::L1, button::Z),
-    (pads::R1, button::R),
-    (pads::UP, button::UP),
-    (pads::DOWN, button::DOWN),
-    (pads::LEFT, button::LEFT),
-    (pads::RIGHT, button::RIGHT),
-];
 
 /// The buttons a script can press.
 const NAMES: [(&str, u16); 10] = [
@@ -166,32 +134,9 @@ pub fn init() -> Result<(), String> {
     Ok(())
 }
 
-/// What the keyboard presses.
-fn keyboard(held: impl Fn(KeyCode) -> bool) -> Controller {
-    let axis = |positive, negative| f32::from(held(positive)) - f32::from(held(negative));
-    Controller {
-        buttons: KEYS
-            .iter()
-            .filter(|(key, _)| held(*key))
-            .fold(0, |buttons, (_, button)| buttons | button),
-        stick_x: axis(KeyCode::ArrowRight, KeyCode::ArrowLeft),
-        stick_y: axis(KeyCode::ArrowUp, KeyCode::ArrowDown),
-    }
-}
-
-fn gamepad(pad: &Pad) -> Controller {
-    Controller {
-        buttons: PAD_BUTTONS
-            .iter()
-            .filter(|(bit, _)| pad.buttons & bit != 0)
-            .fold(0, |buttons, (_, button)| buttons | button),
-        stick_x: pad.left_x,
-        stick_y: pad.left_y,
-    }
-}
-
 /// Both at once.
-fn together(a: Controller, b: Controller) -> Controller {
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub fn together(a: Controller, b: Controller) -> Controller {
     Controller {
         buttons: a.buttons | b.buttons,
         stick_x: (a.stick_x + b.stick_x).clamp(-1.0, 1.0),
@@ -211,21 +156,12 @@ fn log(port: usize, buttons: u16) {
 pub fn controller(port: usize) -> Option<Controller> {
     static START: OnceLock<Instant> = OnceLock::new();
     let settings = SETTINGS.get()?;
-    let pad = pads::pad(port);
     let has_keyboard = port == settings.keyboard_port;
-    if !has_keyboard && port >= settings.ports && pad.is_none() {
+    let has_pad = devices::has_pad(port);
+    if !has_keyboard && port >= settings.ports && !has_pad {
         return None;
     }
-    let mut controller = Controller::default();
-    if window::focused() {
-        if has_keyboard {
-            let held = |key| usage(key).is_some_and(window::key_held);
-            controller = together(controller, keyboard(held));
-        }
-        if let Some(pad) = pad {
-            controller = together(controller, gamepad(&pad));
-        }
-    }
+    let mut controller = devices::read(port, has_keyboard);
     if !settings.script.is_empty() {
         let seconds = START.get_or_init(Instant::now).elapsed().as_secs_f64();
         controller.buttons |= settings.scripted(port, seconds);
@@ -275,25 +211,5 @@ mod tests {
         ] {
             assert!(settings(&[bad]).unwrap_err().starts_with(bad.0), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn keys_and_gamepads_add_up() {
-        let keys =
-            keyboard(|key| matches!(key, KeyCode::KeyX | KeyCode::ArrowLeft | KeyCode::ArrowUp));
-        assert_eq!(
-            (keys.buttons, keys.stick_x, keys.stick_y),
-            (button::A, -1.0, 1.0)
-        );
-        let pad = gamepad(&Pad {
-            buttons: pads::L1 | pads::DOWN | pads::EAST,
-            left_x: 0.25,
-            left_y: 0.5,
-            ..Pad::default()
-        });
-        assert_eq!(pad.buttons, button::Z | button::DOWN);
-        let both = together(keys, pad);
-        assert_eq!(both.buttons, button::A | button::Z | button::DOWN);
-        assert_eq!((both.stick_x, both.stick_y), (-0.75, 1.0));
     }
 }

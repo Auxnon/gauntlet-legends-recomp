@@ -4,13 +4,15 @@
 //! immediately. The runtime is recomp-runtime, and the game's own code is the C in
 //! `RecompiledFuncs/`. This has what is particular to the game:
 //!
-//! - [`input`]: the keyboard and gamepads as its controllers.
+//! - [`input`] and [`devices`]: the keyboard and gamepads as its controllers.
 //! - [`boot`]: loads the game's main program, which its own loader can't.
 //! - [`functions`]: functions the recompiler can't translate.
 
 #![deny(unsafe_code)]
 
 mod boot;
+#[cfg_attr(not(feature = "desktop"), path = "no_devices.rs")]
+mod devices;
 mod functions;
 mod input;
 mod options;
