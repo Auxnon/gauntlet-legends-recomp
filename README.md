@@ -100,24 +100,6 @@ For testing several players without four pads:
 It runs natively on Wayland, and on X11 without it; set `RECOMP_WINDOW_SYSTEM=x11` to force
 XWayland.
 
-### The older C++ build
-
-The same game on N64ModernRuntime, whose C++ the Rust now replaces. It is kept to compare with,
-and for its optional [RT64](https://github.com/rt64/rt64) renderer. It also needs `ninja-build`.
-
-```sh
-git -C lib/N64ModernRuntime apply ../../../n64recomp/rust/integration/runtime.patch
-CC=clang CXX=clang++ cmake -S . -B build-fast3d -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build-fast3d -j6
-```
-
-After updating `n64recomp`, undo the old patch (`git -C lib/N64ModernRuntime checkout --
-librecomp ultramodern`) and apply the new one.
-
-`-DGAUNTLET_RT64=ON` builds RT64 too, and `RECOMP_RENDERER=rt64` picks it. It crashes in places,
-can't play online, and needs more packages: `gtk3-devel freetype-devel vulkan-headers
-vulkan-loader-devel sdl2-compat-devel libX11-devel libXrandr-devel`.
-
 ## Playing online
 
 One player hosts, and up to three join, at any time:
@@ -152,9 +134,7 @@ on purpose, and checks that they end up the same.
 - `src/functions.rs`: native versions of functions the recompiler can't translate.
 - The rest, such as the TLB emulation (the game runs at `0xE0xxxxxx`), is `recomp-runtime` in
   `n64recomp`.
-- `CMakeLists.txt`, `src/*.cpp`, `src/game_funcs.c`: the older C++ build.
 
 ## License
 
-GPL-3.0. `src/rt64_context.cpp` (only built with `GAUNTLET_RT64`) is adapted from
-[Zelda64Recomp](https://github.com/Zelda64Recomp/Zelda64Recomp), which is GPL-3.0.
+GPL-3.0.
