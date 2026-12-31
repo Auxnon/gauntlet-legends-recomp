@@ -8,8 +8,8 @@ built on [N64Recomp](https://github.com/N64Recomp/N64Recomp), a
 [gauntlet-legends decomp](https://github.com/Drahsid/gauntlet-legends) for symbols and
 segment layout.
 
-**Status:** the first level can be played, by up to four players, also online. There is no
-audio (its microcode isn't recompiled yet) and no controller pak, so progress can't be saved.
+**Status:** the first level can be played, with sound, by up to four players, also online.
+There is no controller pak, so progress can't be saved.
 It currently runs only on Linux (the TLB emulation uses `memfd` + `mmap`).
 
 No ROM data is in this repo. You need your own US ROM
@@ -63,10 +63,11 @@ mkdir -p generated
 tools/n64sym/bin/n64sym ../gauntlet-legends/files/game -s -t -h 0xE0000400 -o generated/n64sym.game.txt
 uv run --no-project --with pyelftools python tools/elf2syms.py ../gauntlet-legends generated --libultra generated/n64sym.game.txt
 tools/find_unrecompilable.sh
+tools/N64Recomp/build/RSPRecomp aspMain.us.toml
 ```
 
-This writes `generated/` (synthetic ROM + symbols) and `RecompiledFuncs/`, both derived
-from the ROM and gitignored.
+This writes `generated/` (synthetic ROM + symbols, and the audio microcode as
+`generated/aspMain.cpp`) and `RecompiledFuncs/`, both derived from the ROM and gitignored.
 
 ### 4. Build and run
 
@@ -123,7 +124,7 @@ on purpose, and checks that they end up the same.
 
 ## WebAssembly
 
-The game also runs in a browser with WebGPU, so far without sound or saves:
+The game also runs in a browser with WebGPU, so far without saves:
 
 ```bash
 rustup target add wasm32-wasip1-threads wasm32-unknown-unknown   # once; also needs node and wasm-pack
@@ -139,7 +140,8 @@ google-chrome --user-data-dir="$HOME/.cache/gauntlet-chrome" --enable-unsafe-web
 ```
 
 The page asks for the ROM, which stays in the browser. The controls are the same as on the desktop;
-a browser only sees a gamepad once a button on it is pressed.
+a browser only sees a gamepad once a button on it is pressed. Sound starts with the Start button,
+as browsers only let a page make sound after a click.
 
 One player can host a game there and others join with the code it shows, at any time. From other
 machines browsers want the page over HTTPS: `tools/web.sh pack` makes an archive for a server, and
@@ -156,7 +158,10 @@ same after every frame as on this machine.
   file, with extra function discovery (jal targets, function pointers, branch targets).
 - `gauntlet.us.toml`: N64Recomp config, including instruction patches and the ignored list
   that `tools/find_unrecompilable.sh` maintains.
-- `build.rs`: compiles `RecompiledFuncs/`, the only C in the program.
+- `aspMain.us.toml`: RSPRecomp config for the audio microcode, which isn't libultra's usual one.
+- `build.rs`: compiles `RecompiledFuncs/` and the audio microcode, the only C and C++ in the
+  program. The microcode needs no C++ library; its vector unit is N64ModernRuntime's, from
+  `recomp-runtime`.
 - `src/main.rs`, `src/options.rs`: starting the game, and its command line.
 - `src/input.rs`, `src/devices.rs`: the controllers; keyboard and gamepads.
 - `src/boot.rs`: native replacement for the boot loader, which drives PI DMA directly.

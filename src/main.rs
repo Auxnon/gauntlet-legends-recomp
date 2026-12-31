@@ -45,9 +45,28 @@ const ROM: Expected = Expected {
 /// libultra's `M_AUDTASK`.
 const AUDIO_TASK: u32 = 2;
 
-/// The audio microcode isn't recompiled yet, so audio tasks are done without any sound.
-fn rsp_task(_mem: &GuestMemory, task: &OsTask) -> bool {
-    task.task_type() == AUDIO_TASK
+/// `RspExitReason::Broke`: the microcode ended as it should.
+const MICROCODE_DONE: i32 = 1;
+
+/// Runs the audio microcode (`aspMain.us.toml`) for audio tasks. Graphics tasks never come here.
+fn rsp_task(mem: &GuestMemory, task: &OsTask) -> bool {
+    if task.task_type() != AUDIO_TASK {
+        return false;
+    }
+    #[allow(unsafe_code)]
+    // SAFETY: `mem` is the game's memory, which the microcode reads and writes only through the
+    // game's own mapping, and `task` holds the 16 words it reads.
+    let exit = unsafe {
+        unsafe extern "C" {
+            fn gauntlet_audio_microcode(rdram: *mut u8, task: *const u32) -> i32;
+        }
+        gauntlet_audio_microcode(mem.as_ptr(), task.words.as_ptr())
+    };
+    if exit != MICROCODE_DONE {
+        static TOLD: std::sync::Once = std::sync::Once::new();
+        TOLD.call_once(|| eprintln!("The audio microcode stopped early (exit reason {exit})."));
+    }
+    true
 }
 
 /// The game decompresses its own code, main program and levels, rather than loading it from the

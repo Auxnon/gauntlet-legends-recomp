@@ -1,0 +1,15 @@
+# RSPRecomp config for Gauntlet Legends' (US) audio microcode, which RSPRecomp turns into
+# generated/aspMain.cpp. It isn't libultra's usual one: it works through 0x50-byte voice
+# records, not a list of commands.
+#
+# The game's audio task names it: the code at 0xE00A4CA0 and its data at 0xE00A8210 (2 KiB),
+# in the decompressed game segment of the synthetic ROM (ROM 0x01000000 = 0xE0000400).
+# libultra's rspboot loads the code to IMEM 0x1080. It ends at 0x1FB4 (`jr $8` and its delay
+# slot); from 0x1FC0 on is a table, not code.
+
+text_offset = 0x010A48A0
+text_size = 0xF40
+text_address = 0x04001080
+rom_file_path = "generated/gauntlet.recomp.z64"
+output_file_path = "generated/aspMain.cpp"
+output_function_name = "aspMain"
