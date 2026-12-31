@@ -117,9 +117,12 @@ target/release/GauntletRecompiled --join 192.168.1.20 ../gauntlet-legends/files/
 - The game picks an input delay that fits the connection. `--delay <frames>` sets it.
 - Lines starting with `[net]` say who joined and left, and how the connection is.
 - If the host quits, the others play on alone.
+- Someone who joins a game that has gone on for a while gets the host's game, which takes a
+  second or two, rather than playing it all through.
 
 `tools/online-check.sh` plays two copies against each other on one machine, makes one go wrong
-on purpose, and checks that they end up the same.
+on purpose, and checks that they end up the same. `tools/join-check.sh` has players join a game
+20 minutes in, and checks that they are in at once and in step.
 
 ## WebAssembly
 
