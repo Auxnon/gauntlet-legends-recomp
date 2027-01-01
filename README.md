@@ -146,6 +146,9 @@ The page asks for the ROM, which stays in the browser. The controls are the same
 a browser only sees a gamepad once a button on it is pressed. Sound starts with the Start button,
 as browsers only let a page make sound after a click.
 
+On a phone or tablet, buttons appear over the picture once the screen is touched: a stick, A, B,
+Z, R and Start, which the game takes for a gamepad. The button in the middle makes them small.
+
 One player can host a game there and others join with the code it shows, at any time. From other
 machines browsers want the page over HTTPS: `tools/web.sh pack` makes an archive for a server, and
 `deploy/AGENT.md` says how to run it behind one, with an access code.

@@ -11,6 +11,8 @@ wasm=../n64recomp/rust/wasm
 cargo build --release --no-default-features --features web --target $target --target-dir target/web
 export KEYS="Keyboard: arrows to move, X = A, C = B, Z = Z, Enter = Start, A and S = L and R, \
 I J K L = C buttons."
+# On a touch screen, as a gamepad's buttons are (src/devices.rs).
+export TOUCH="0=A 2=B 4=Z 5=R 9=Start"
 $wasm/build.sh target/web/$target/release/GauntletRecompiled.wasm "Gauntlet Legends" target/web/site
 if [ "${1:-}" = pack ]; then
     rm -rf target/web/server
