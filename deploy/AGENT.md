@@ -76,6 +76,7 @@ Then `sudo nixos-rebuild switch`, and have the owner open it, give the code, and
 | 502 | `systemctl status gauntlet-web` |
 | 403 "no access code set" | `ACCESS_CODE` in `/var/lib/gauntlet-web/env` |
 | "The server for playing together can't be reached" | WebSockets in Cloudflare's dashboard, under Network |
+| players are always "through the server" (browser console, `[direct]`) | their networks (no TURN server: the relay is the fallback); `ICE_SERVERS` in the env file (see `serve.mjs`) |
 
 **Updating:** steps 1 and 2, then `sudo systemctl restart gauntlet-web`. It ends games being
 played, and everyone has to have the new version to play together: reloading the page gets it.

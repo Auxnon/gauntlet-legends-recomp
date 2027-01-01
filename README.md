@@ -151,7 +151,9 @@ Z, R and Start, which the game takes for a gamepad. The button in the middle mak
 
 One player can host a game there and others join with the code it shows, at any time. From other
 machines browsers want the page over HTTPS: `tools/web.sh pack` makes an archive for a server, and
-`deploy/AGENT.md` says how to run it behind one, with an access code.
+`deploy/AGENT.md` says how to run it behind one, with an access code. Browsers then connect to the
+host directly (WebRTC) where their networks let them, and through the server otherwise; the
+console says which.
 
 `target/web/site` holds the recompiled game, so it isn't to be published.
 
